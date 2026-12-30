@@ -70,6 +70,13 @@
     padding:5px 11px; border-radius:7px; cursor:pointer; font-size:13.5px; white-space:nowrap;
   }
   .home:hover{ background:rgba(255,255,255,.24); }
+  .sys-sw{ flex:0 0 auto; display:inline-flex; background:rgba(0,0,0,.18); padding:2px; border-radius:8px; gap:2px; }
+  .sys-btn{
+    border:0; background:transparent; color:inherit; cursor:pointer;
+    padding:3px 9px; border-radius:6px; font-size:12.5px; font-weight:600; opacity:.78; white-space:nowrap;
+  }
+  .sys-btn:hover{ opacity:1; background:rgba(255,255,255,.12); }
+  .sys-btn.sel{ background:rgba(255,255,255,.24); opacity:1; box-shadow:0 1px 2px rgba(0,0,0,.16); }
   .crumbs{ flex:1 1 auto; min-width:0; display:flex; gap:4px; align-items:center; overflow-x:auto; scrollbar-width:none; }
   .crumbs::-webkit-scrollbar{ display:none; }
   .crumbs button{
@@ -253,6 +260,10 @@
 </head>
 <body>
 <header class="top">
+  <div class="sys-sw" id="sys-sw" role="group" aria-label="叫牌体系切换">
+    <button type="button" class="sys-btn sel" data-sys="smp" aria-pressed="true">SMP</button>
+    <button type="button" class="sys-btn" data-sys="2o1" aria-pressed="false">2/1</button>
+  </div>
   <button class="home" id="home" type="button">开叫一览</button>
   <nav class="crumbs" id="crumbs" aria-label="当前叫序"></nav>
   <span class="hint">Esc 返回上一级</span>
@@ -268,10 +279,17 @@
 </div>
 
 <script>
-/* ───────────────────────── Markdown 解析 ─────────────────────────
-   数据源：./smp.md（支持 # 分组 · ## 一级节点 · - 缩进子节点 · > 补充说明）
+/* ───────────────────────── 体系与 Markdown 解析 ─────────────────────────
+   数据源：./smp.md 与 ./2o1.md（# 分组 · ## 一级节点 · - 缩进子节点 · > 补充说明）
    尾标：{next:子栏标题}  [so|nf|inv|f|gf|slam|-]
-   说明文字支持：**加粗**  ==标黄==  换行                                */
+   说明文字支持：**加粗**  ==标黄==  换行                                         */
+var SYSTEMS = {
+  smp: { id:'smp', label:'SMP', title:'SMP 叫牌导航', file:'./smp.md', railTitle:'开叫 / 防守 / 争叫', intro:'选择一个开叫，逐级查看应叫与再叫。已选的层级会收到左侧（手机上堆叠在顶部），点击任一层可随时切换或返回。' },
+  '2o1': { id:'2o1', label:'2/1', title:'哈代 2/1 叫牌导航', file:'./2o1.md', railTitle:'体系一览', intro:'已切换至哈代 2/1 体系。选择一个开叫或专题，逐级查看应叫、插叫、争叫与满贯约定。' }
+};
+var SYS_KEY = 'smp-nav-sys';
+var curSys = 'smp';
+var CACHE = {};
 var LABELS = ['开叫','应叫','开叫人再叫','应叫人再叫','开叫人第三次叫','应叫人第三次叫','后续','后续','后续'];
 var ROOTS = [];
 
@@ -464,7 +482,7 @@ function render(){
     var railAnc = tagSet(path.slice(0, r));
     var narrow = (depth - r) > 3;
     var enter = (r === depth-1 && depth > prevDepth);
-    rh += '<nav class="rail'+(narrow?' narrow':'')+(enter?' enter':'')+'"><div class="rh">'+esc(r ? labelFor(parent, r) : '开叫 / 防守 / 争叫')+'</div>';
+    rh += '<nav class="rail'+(narrow?' narrow':'')+(enter?' enter':'')+'"><div class="rh">'+esc(r ? labelFor(parent, r) : SYSTEMS[curSys].railTitle)+'</div>';
     var lastG = null;
     for(var j=0;j<list.length;j++){
       var it = list[j], has = it.c.length > 0;
@@ -480,8 +498,9 @@ function render(){
   /* 主体 */
   var h = '';
   if(depth === 0){
-    h += '<h1>SMP 叫牌导航</h1>';
-    h += '<p class="intro">选择一个开叫，逐级查看应叫与再叫。已选的层级会收到左侧（手机上堆叠在顶部），点击任一层可随时切换或返回。</p>';
+    var sysMeta = SYSTEMS[curSys];
+    h += '<h1>'+esc(sysMeta.title)+'</h1>';
+    h += '<p class="intro">'+esc(sysMeta.intro)+'</p>';
     h += legendHtml(false);
     var groups = [];
     ROOTS.forEach(function(n,idx){
@@ -540,17 +559,21 @@ function render(){
 }
 
 /* ───────────────────────── 状态与交互 ───────────────────────── */
-function setPath(p, replace){
-  path = p;
-  var hash = p.length ? '#p=' + p.join('.') : '#';
-  if(replace) history.replaceState(null, '', hash);
-  else if(location.hash !== hash) history.pushState(null, '', hash);
-  render();
+function buildHash(sysId, p){
+  if(sysId === 'smp') return p.length ? '#p=' + p.join('.') : '#';
+  return '#s=' + sysId + (p.length ? '&p=' + p.join('.') : '');
 }
-function readHash(){
-  var m = location.hash.match(/^#p=([\d.]+)$/);
-  if(!m) return [];
-  var p = m[1].split('.').map(Number), ok = [];
+function parseHashState(){
+  var raw = location.hash.replace(/^#/, '');
+  if(!raw) return { sys:null, rawPath:'' };
+  if(raw === '2o1' || raw === 'smp') return { sys:raw, rawPath:'' };
+  var sm = raw.match(/(?:^|&)s=(smp|2o1)(?:&|$)/);
+  var pm = raw.match(/(?:^|&)p=([\d.]+)(?:&|$)/);
+  return { sys: sm ? sm[1] : (pm ? 'smp' : null), rawPath: pm ? pm[1] : '' };
+}
+function clampPath(rawPath){
+  if(!rawPath) return [];
+  var p = rawPath.split('.').map(Number), ok = [];
   for(var i=0;i<p.length;i++){
     var n = nodeAt(ok.concat(p[i]));
     if(!n || !n.c.length) break;
@@ -558,8 +581,27 @@ function readHash(){
   }
   return ok;
 }
+function setPath(p, replace){
+  path = p;
+  var hash = buildHash(curSys, p);
+  if(replace) history.replaceState(null, '', hash);
+  else if(location.hash !== hash) history.pushState(null, '', hash);
+  render();
+}
+function readHash(){ return clampPath(parseHashState().rawPath); }
+function syncSysUi(){
+  var btns = document.querySelectorAll('#sys-sw [data-sys]');
+  [].forEach.call(btns, function(el){
+    var active = el.getAttribute('data-sys') === curSys;
+    el.classList.toggle('sel', active);
+    el.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  document.title = SYSTEMS[curSys].title;
+}
 
 document.addEventListener('click', function(e){
+  var sb = e.target.closest('[data-sys]');
+  if(sb){ switchSys(sb.getAttribute('data-sys')); return; }
   if(!ROOTS.length) return;
   var t = e.target.closest('[data-go],[data-r],[data-up],#home');
   if(!t) return;
@@ -577,7 +619,17 @@ document.addEventListener('keydown', function(e){
     e.preventDefault(); setPath(path.slice(0, -1));
   }
 });
-window.addEventListener('popstate', function(){ if(!ROOTS.length) return; path = readHash(); render(); });
+window.addEventListener('popstate', function(){
+  var st = parseHashState();
+  var targetSys = st.sys || 'smp';
+  if(targetSys !== curSys){
+    switchSys(targetSys, st.rawPath, true);
+    return;
+  }
+  if(!ROOTS.length) return;
+  path = clampPath(st.rawPath);
+  render();
+});
 
 /* 侧栏含义显示开关（记住在本机） */
 var DESC_KEY = 'smp-nav-rail-desc';
@@ -595,40 +647,84 @@ $eye.addEventListener('click', function(){
   try{ localStorage.setItem(DESC_KEY, descOn ? '1' : '0'); }catch(e){}
 });
 
-function loadMd(text){
-  ROOTS = parseMd(text);
-  walkTag(ROOTS);
-  path = readHash();
+function loadMd(sysId, text, rawPath){
+  var parsed = parseMd(text);
+  walkTag(parsed);
+  CACHE[sysId] = parsed;
+  if(sysId !== curSys) return;
+  ROOTS = parsed;
+  path = clampPath(rawPath || '');
   render();
 }
-function showLoadError(err){
+function showLoadError(sysMeta, err, rawPath){
+  if(sysMeta.id !== curSys) return;
+  ROOTS = [];
+  $rails.innerHTML = '';
+  $crumbs.innerHTML = '';
   $main.innerHTML =
-    '<div class="fade"><h1>SMP 叫牌导航</h1>' +
-    '<div class="note">无法自动读取 <b>./smp.md</b>（' + esc(err && err.message ? err.message : '加载失败') + '）。' +
+    '<div class="fade"><h1>'+esc(sysMeta.title)+'</h1>' +
+    '<div class="note">无法自动读取 <b>'+esc(sysMeta.file)+'</b>（' + esc(err && err.message ? err.message : '加载失败') + '）。' +
     '<br>如果是在本地直接双击 HTML 打开，浏览器安全策略会阻止 <code>file://</code> 读取同目录 Markdown 文件。<br>' +
-    '可以通过 GitHub Pages / 本地静态服务器（如 <code>python -m http.server</code>）打开，或手动选择本地 <code>smp.md</code>：</div>' +
+    '可以通过 GitHub Pages / 本地静态服务器（如 <code>python -m http.server</code>）打开，或手动选择本地 <code>'+esc(sysMeta.file.replace('./',''))+'</code>：</div>' +
     '<p style="margin-top:14px"><label class="row" style="display:inline-flex;width:auto;cursor:pointer;border-left:4px solid var(--accent)">' +
-    '<b>选择本地 smp.md 文件</b><input type="file" id="md-pick" accept=".md,text/markdown,text/plain" style="display:none"></label></p></div>';
+    '<b>选择本地 '+esc(sysMeta.file.replace('./',''))+' 文件</b><input type="file" id="md-pick" accept=".md,text/markdown,text/plain" style="display:none"></label></p></div>';
   var $pick = document.getElementById('md-pick');
   if($pick){
     $pick.addEventListener('change', function(){
       var f = $pick.files && $pick.files[0];
       if(!f) return;
       var reader = new FileReader();
-      reader.onload = function(){ loadMd(reader.result); };
+      reader.onload = function(){ loadMd(sysMeta.id, reader.result, rawPath); };
       reader.readAsText(f, 'utf-8');
     });
   }
 }
+function switchSys(sysId, rawPath, fromPop){
+  if(!SYSTEMS[sysId]) sysId = 'smp';
+  var same = (sysId === curSys && ROOTS.length);
+  curSys = sysId;
+  try{ localStorage.setItem(SYS_KEY, sysId); }catch(e){}
+  syncSysUi();
+  if(!fromPop){
+    var targetHash = buildHash(sysId, []);
+    if(location.hash !== targetHash) history.pushState(null, '', targetHash);
+  }
+  if(same){
+    path = clampPath(rawPath || '');
+    render();
+    return;
+  }
+  if(CACHE[sysId]){
+    ROOTS = CACHE[sysId];
+    path = clampPath(rawPath || '');
+    render();
+    return;
+  }
+  ROOTS = [];
+  $rails.innerHTML = '';
+  $crumbs.innerHTML = '';
+  $main.innerHTML = '<div class="fade"><h1>'+esc(SYSTEMS[sysId].title)+'</h1><p class="intro">正在加载 '+esc(SYSTEMS[sysId].file.replace('./',''))+' …</p></div>';
+  fetch(SYSTEMS[sysId].file, { cache: 'no-cache' })
+    .then(function(res){
+      if(!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    })
+    .then(function(text){ loadMd(sysId, text, rawPath); })
+    .catch(function(err){ showLoadError(SYSTEMS[sysId], err, rawPath); });
+}
 
-$main.innerHTML = '<div class="fade"><h1>SMP 叫牌导航</h1><p class="intro">正在加载 smp.md …</p></div>';
-fetch('./smp.md', { cache: 'no-cache' })
-  .then(function(res){
-    if(!res.ok) throw new Error('HTTP ' + res.status);
-    return res.text();
-  })
-  .then(loadMd)
-  .catch(showLoadError);
+(function init(){
+  var st = parseHashState();
+  var saved = null;
+  try{ saved = localStorage.getItem(SYS_KEY); }catch(e){}
+  var startSys = st.sys || (SYSTEMS[saved] ? saved : 'smp');
+  curSys = startSys;
+  syncSysUi();
+  if(startSys !== 'smp' && !location.hash){
+    history.replaceState(null, '', buildHash(startSys, []));
+  }
+  switchSys(startSys, st.rawPath, true);
+})();
 </script>
 </body>
 </html>
